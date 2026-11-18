@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.uptive.keyswap</string>
+    <key>ProgramArguments</key>
+    <array><string>__BIN__</string></array>
+    <!-- 로그인 시 1회 -->
+    <key>RunAtLoad</key><true/>
+    <key>ProcessType</key><string>Background</string>
+    <key>LaunchEvents</key>
+    <dict>
+        <!-- 키보드(HID Usage 1/6)가 연결될 때마다 -->
+        <key>com.apple.iokit.matching</key>
+        <dict>
+            <key>com.uptive.keyswap.keyboard</key>
+            <dict>
+                <key>IOProviderClass</key><string>IOHIDEventService</string>
+                <key>IOPropertyMatch</key>
+                <dict>
+                    <key>PrimaryUsagePage</key><integer>1</integer>
+                    <key>PrimaryUsage</key><integer>6</integer>
+                </dict>
+                <key>IOMatchLaunchStream</key><true/>
+            </dict>
+        </dict>
+        <!-- 잠자기/깨우기 상태가 바뀔 때마다 (보험) -->
+        <key>com.apple.notifyd.matching</key>
+        <dict>
+            <key>com.uptive.keyswap.power</key>
+            <dict>
+                <key>Notification</key><string>com.apple.powermanagement.systempowerstate</string>
+            </dict>
+        </dict>
+    </dict>
+</dict>
+</plist>

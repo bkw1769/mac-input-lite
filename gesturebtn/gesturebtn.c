@@ -1,0 +1,237 @@
+// gesturebtn — Logi Options+ 대체: Logitech 마우스 엄지(제스처) 버튼만 처리하는 작은 상주 프로그램.
+//
+//   누르고 왼쪽/오른쪽 이동 → 데스크톱 전환 (Ctrl+←/→)
+//   누르고 위로 이동       → Mission Control
+//   누르고 아래로 이동     → 앱 Exposé
+//   그냥 클릭              → Mission Control
+//
+// 방식: Logitech HID++ 2.0 의 REPROG_CONTROLS_V4(0x1B04) 로 제스처 버튼(CID 0x00C3)을
+// "diverted + rawXY" 로 돌려받는다 (Options+ 와 같은 방법). 버튼을 누르는 동안 커서는 멈추고
+// 이동량이 이 프로그램으로 온다. Bluetooth 로 직접 연결된 Logitech 장치 중 제스처 버튼이
+// 있는 것(MX Master 2S/3/3S 등)만 사용하고 나머지(키보드 등)는 무시한다.
+//
+// 필요한 권한: 입력 모니터링(장치 열기), 손쉬운 사용(Ctrl+화살표 키 보내기).
+// 사용법: gesturebtn [--swap-lr]
+#include <ApplicationServices/ApplicationServices.h>
+#include <IOKit/hid/IOHIDManager.h>
+#include <IOKit/hidsystem/IOHIDLib.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
+#include <IOKit/IOMessage.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+extern void CoreDockSendNotification(CFStringRef notification, void *unknown);
+
+#define LOGITECH_VID 0x046d
+#define CID_GESTURE 0x00c3
+#define FEAT_REPROG_V4 0x1b04
+#define SWID 0x0a
+#define THRESHOLD 100      // 제스처로 인정할 이동량 (센서 count)
+#define RECHECK_SEC 60.0   // 버튼 돌려받기 설정이 풀렸는지 확인하는 주기
+#define MAX_DEV 6
+
+typedef struct {
+    IOHIDDeviceRef dev;
+    int idx;               // REPROG_V4 feature index (-1 = 모름)
+    int active;            // 제스처 버튼을 돌려받은 장치
+    int pressed, fired;
+    long ax, ay;
+    char name[64];
+    uint8_t inbuf[64];
+} Dev;
+
+static Dev g_devs[MAX_DEV];
+static uint8_t g_last[20];
+static Dev *g_last_from;
+static int g_got, g_swap_lr;
+
+static void logf_(const char *fmt, ...) {
+    char ts[32]; time_t t = time(NULL);
+    strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", localtime(&t));
+    fprintf(stderr, "%s ", ts);
+    va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
+    fputc('\n', stderr);
+}
+
+// ---------- 동작 ----------
+static void post_ctrl_arrow(int right) {
+    CGKeyCode key = right ? 0x7C : 0x7B; // kVK_RightArrow / kVK_LeftArrow
+    CGEventFlags fl = kCGEventFlagMaskControl | kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad;
+    for (int down = 1; down >= 0; down--) {
+        CGEventRef e = CGEventCreateKeyboardEvent(NULL, key, down);
+        CGEventSetFlags(e, fl);
+        CGEventPost(kCGHIDEventTap, e);
+        CFRelease(e);
+    }
+}
+static void mission_control(void) { CoreDockSendNotification(CFSTR("com.apple.expose.awake"), NULL); }
+static void app_expose(void)      { CoreDockSendNotification(CFSTR("com.apple.expose.front.awake"), NULL); }
+
+static void gesture(int dir) { // 0 click, 1 left, 2 right, 3 up, 4 down
+    switch (dir) {
+        case 1: post_ctrl_arrow(g_swap_lr ? 1 : 0); break;
+        case 2: post_ctrl_arrow(g_swap_lr ? 0 : 1); break;
+        case 3: mission_control(); break;
+        case 4: app_expose(); break;
+        default: mission_control(); break;
+    }
+}
+
+// ---------- HID++ ----------
+static void on_report(void *ctx, IOReturn r, void *s, IOHIDReportType t, uint32_t id, uint8_t *rep, CFIndex len) {
+    (void)r; (void)s; (void)t; (void)id;
+    Dev *d = ctx;
+    if (len < 8 || rep[0] != 0x11) return;
+    memcpy(g_last, rep, 20); g_last_from = d; g_got = 1;
+    if (!d->active || rep[2] != d->idx || (rep[3] & 0x0f) != 0) return; // 우리 기능의 알림만
+    int fn = rep[3] >> 4;
+    if (fn == 0) { // diverted buttons: 눌린 CID 목록
+        int down = 0;
+        for (int i = 4; i + 1 < 12; i += 2) if (((rep[i] << 8) | rep[i + 1]) == CID_GESTURE) down = 1;
+        if (down && !d->pressed) { d->pressed = 1; d->fired = 0; d->ax = d->ay = 0; }
+        else if (!down && d->pressed) { d->pressed = 0; if (!d->fired) gesture(0); }
+    } else if (fn == 1 && d->pressed && !d->fired) { // 누르는 동안의 이동량
+        int16_t dx = (int16_t)((rep[4] << 8) | rep[5]), dy = (int16_t)((rep[6] << 8) | rep[7]);
+        d->ax += dx; d->ay += dy;
+        long adx = labs(d->ax), ady = labs(d->ay);
+        if (adx >= THRESHOLD || ady >= THRESHOLD) {
+            d->fired = 1;
+            if (adx >= ady) gesture(d->ax < 0 ? 1 : 2);
+            else gesture(d->ay < 0 ? 3 : 4);
+        }
+    }
+}
+
+static int req(Dev *d, uint8_t feat, uint8_t fn, const uint8_t *p, int n, uint8_t *out) {
+    if (!d->dev) return -1;
+    uint8_t b[20] = {0x11, 0xff, feat, (uint8_t)((fn << 4) | SWID)};
+    if (n) memcpy(b + 4, p, n);
+    for (int a = 0; a < 3; a++) {
+        g_got = 0;
+        if (IOHIDDeviceSetReport(d->dev, kIOHIDReportTypeOutput, 0x11, b, 20) != kIOReturnSuccess) return -1;
+        for (int i = 0; i < 30; i++) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+            if (!d->dev) return -1; // 기다리는 중에 끊김
+            if (g_got && g_last_from == d) {
+                if (g_last[2] == feat && (g_last[3] & 0x0f) == SWID) { if (out) memcpy(out, g_last, 20); return 0; }
+                if (g_last[2] == 0xff && g_last[3] == feat) return -2; // HID++ 오류 응답
+            }
+            g_got = 0;
+        }
+    }
+    return -3;
+}
+
+static void divert(Dev *d, const char *why) {
+    uint8_t o[20];
+    if (!d->dev) return;
+    if (d->idx < 0) {
+        uint8_t fid[2] = {FEAT_REPROG_V4 >> 8, FEAT_REPROG_V4 & 0xff};
+        if (req(d, 0, 0, fid, 2, o) || o[4] == 0) { logf_("%s: 버튼 재지정 기능 없음, 무시", d->name); return; }
+        d->idx = o[4];
+    }
+    // flags: divert|dvalid|rawXY|rvalid = 0x33
+    uint8_t p[5] = {CID_GESTURE >> 8, CID_GESTURE & 0xff, 0x33, 0, 0};
+    int r = req(d, (uint8_t)d->idx, 3, p, 5, o);
+    if (r == 0) { d->active = 1; logf_("%s: 제스처 버튼 돌려받기 성공 (%s)", d->name, why); }
+    else if (r == -2) logf_("%s: 제스처 버튼 없음, 무시", d->name);
+    else logf_("%s: 제스처 버튼 돌려받기 실패 %d (%s)", d->name, r, why);
+}
+
+static void recheck(CFRunLoopTimerRef t, void *info) {
+    (void)t; (void)info;
+    for (int i = 0; i < MAX_DEV; i++) {
+        Dev *d = &g_devs[i];
+        if (!d->dev || !d->active) continue;
+        uint8_t o[20], p[2] = {CID_GESTURE >> 8, CID_GESTURE & 0xff};
+        if (req(d, (uint8_t)d->idx, 2, p, 2, o) == 0 && (o[6] & 0x11) != 0x11) divert(d, "설정 풀림 감지");
+    }
+}
+
+typedef struct { Dev *d; const char *why; } Pending;
+static void delayed_divert(CFRunLoopTimerRef t, void *info) {
+    (void)t;
+    Pending *pd = info;
+    if (pd->d) divert(pd->d, pd->why);
+    else for (int i = 0; i < MAX_DEV; i++) if (g_devs[i].dev) divert(&g_devs[i], pd->why);
+    free(pd);
+}
+static void schedule_divert(Dev *d, const char *why, double delay) {
+    Pending *pd = malloc(sizeof *pd); pd->d = d; pd->why = why;
+    CFRunLoopTimerContext ctx = {0, pd, NULL, NULL, NULL};
+    CFRunLoopTimerRef t = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0, delayed_divert, &ctx);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopDefaultMode);
+    CFRelease(t);
+}
+
+static void on_attach(void *c, IOReturn r, void *s, IOHIDDeviceRef dev) {
+    (void)c; (void)r; (void)s;
+    Dev *d = NULL;
+    for (int i = 0; i < MAX_DEV && !d; i++) if (!g_devs[i].dev) d = &g_devs[i];
+    if (!d) return;
+    memset(d, 0, sizeof *d);
+    d->dev = dev; d->idx = -1;
+    CFTypeRef p = IOHIDDeviceGetProperty(dev, CFSTR(kIOHIDProductKey));
+    if (!p || CFGetTypeID(p) != CFStringGetTypeID() || !CFStringGetCString(p, d->name, sizeof d->name, kCFStringEncodingUTF8))
+        strcpy(d->name, "Logitech 장치");
+    IOHIDDeviceRegisterInputReportCallback(dev, d->inbuf, sizeof d->inbuf, on_report, d);
+    logf_("%s: 연결됨", d->name);
+    schedule_divert(d, "연결", 1.0);
+}
+static void on_remove(void *c, IOReturn r, void *s, IOHIDDeviceRef dev) {
+    (void)c; (void)r; (void)s;
+    for (int i = 0; i < MAX_DEV; i++) if (g_devs[i].dev == dev) {
+        logf_("%s: 연결 끊김", g_devs[i].name);
+        memset(&g_devs[i], 0, sizeof g_devs[i]);
+    }
+}
+
+// 잠자기에서 깨면 다시 설정
+static io_connect_t g_pm;
+static void on_power(void *ref, io_service_t s, natural_t type, void *arg) {
+    (void)ref; (void)s;
+    if (type == kIOMessageCanSystemSleep || type == kIOMessageSystemWillSleep) IOAllowPowerChange(g_pm, (long)arg);
+    else if (type == kIOMessageSystemHasPoweredOn) schedule_divert(NULL, "깨우기", 3.0);
+}
+
+static CFNumberRef num(int v) { return CFNumberCreate(NULL, kCFNumberIntType, &v); }
+
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--swap-lr")) g_swap_lr = 1;
+    setvbuf(stderr, NULL, _IOLBF, 0);
+
+    if (IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted) {
+        logf_("입력 모니터링 권한 요청");
+        IOHIDRequestAccess(kIOHIDRequestTypeListenEvent);
+    }
+    if (!CGPreflightPostEventAccess()) { logf_("손쉬운 사용 권한 요청"); CGRequestPostEventAccess(); }
+
+    // Logitech 장치의 HID++ 채널 (vendor usage page 0xFF43, usage 0x0202)
+    IOHIDManagerRef m = IOHIDManagerCreate(NULL, 0);
+    const void *k[] = {CFSTR(kIOHIDVendorIDKey), CFSTR(kIOHIDDeviceUsagePageKey), CFSTR(kIOHIDDeviceUsageKey)};
+    const void *v[] = {num(LOGITECH_VID), num(0xff43), num(0x0202)};
+    CFDictionaryRef md = CFDictionaryCreate(NULL, k, v, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    IOHIDManagerSetDeviceMatching(m, md);
+    IOHIDManagerRegisterDeviceMatchingCallback(m, on_attach, NULL);
+    IOHIDManagerRegisterDeviceRemovalCallback(m, on_remove, NULL);
+    IOHIDManagerScheduleWithRunLoop(m, CFRunLoopGetMain(), kCFRunLoopDefaultMode);
+    IOReturn r = IOHIDManagerOpen(m, kIOHIDOptionsTypeNone);
+    if (r != kIOReturnSuccess) {
+        logf_("HID 열기 실패 0x%x — 입력 모니터링 권한을 켜면 자동으로 다시 시작됩니다", r);
+        return 1; // launchd 가 잠시 뒤 다시 실행
+    }
+
+    IONotificationPortRef port; io_object_t notifier;
+    g_pm = IORegisterForSystemPower(NULL, &port, on_power, &notifier);
+    if (g_pm) CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port), kCFRunLoopDefaultMode);
+
+    CFRunLoopTimerRef t = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + RECHECK_SEC, RECHECK_SEC, 0, 0, recheck, NULL);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopDefaultMode);
+
+    logf_("시작 (swap-lr=%d)", g_swap_lr);
+    CFRunLoopRun();
+    return 0;
+}

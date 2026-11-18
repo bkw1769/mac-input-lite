@@ -1,0 +1,36 @@
+#!/bin/bash
+# KeySwap 관리 스크립트: install | on | off | status | uninstall
+set -euo pipefail
+LABEL=com.uptive.keyswap
+DIR="$(cd "$(dirname "$0")" && pwd)"
+APP="$HOME/Library/Application Support/KeySwap"
+BIN="$APP/keyswap"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+DOMAIN="gui/$(id -u)"
+
+load()   { launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null || launchctl kickstart -k "$DOMAIN/$LABEL"; }
+unload() { launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true; }
+
+case "${1:-}" in
+  install)
+    make -s -C "$DIR/.." keyswap/keyswap
+    mkdir -p "$APP" "$HOME/Library/LaunchAgents"
+    cp "$DIR/keyswap" "$BIN"
+    sed "s|__BIN__|$BIN|" "$DIR/$LABEL.plist" > "$PLIST"
+    unload; load
+    "$BIN" apply; echo "설치 완료 (로그인·키보드 연결·깨우기 때 자동 적용)";;
+  on)
+    launchctl enable "$DOMAIN/$LABEL"; load; "$BIN" apply; echo "켜짐";;
+  off)
+    unload; launchctl disable "$DOMAIN/$LABEL"; "$BIN" clear; echo "꺼짐 (다음 로그인에도 꺼진 상태 유지, 다시 켜려면: on)";;
+  status)
+    if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then echo "LaunchAgent: 등록됨"; else echo "LaunchAgent: 없음/꺼짐"; fi
+    "$BIN" status 2>/dev/null || "$DIR/keyswap" status;;
+  uninstall)
+    unload
+    [ -x "$BIN" ] && "$BIN" clear || true
+    launchctl enable "$DOMAIN/$LABEL" 2>/dev/null || true   # disabled 기록 정리
+    rm -f "$PLIST"; rm -rf "$APP"
+    echo "제거 완료 (키 매핑도 해제됨)";;
+  *) echo "usage: $0 install|on|off|status|uninstall"; exit 2;;
+esac

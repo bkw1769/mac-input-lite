@@ -1,0 +1,42 @@
+#!/bin/bash
+# GestureBtn 관리: install | on | off | status | log | swap | uninstall
+set -euo pipefail
+LABEL=com.uptive.gesturebtn
+DIR="$(cd "$(dirname "$0")" && pwd)"
+APP="$HOME/Library/Application Support/GestureBtn"
+BIN="$APP/gesturebtn"
+LOG="$HOME/Library/Logs/GestureBtn.log"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+DOMAIN="gui/$(id -u)"
+SWAPFILE="$APP/swap-lr"
+
+write_plist() {
+  local args=""; [ -f "$SWAPFILE" ] && args="<string>--swap-lr</string>"
+  sed -e "s|__BIN__|$BIN|" -e "s|__ARGS__|$args|" -e "s|__LOG__|$LOG|" "$DIR/$LABEL.plist" > "$PLIST"
+}
+load()   { launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null || launchctl kickstart -k "$DOMAIN/$LABEL"; }
+unload() { launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true; }
+
+case "${1:-}" in
+  install)
+    make -s -C "$DIR/.." gesturebtn/gesturebtn
+    mkdir -p "$APP" "$HOME/Library/LaunchAgents"
+    cp "$DIR/gesturebtn" "$BIN"
+    unload; write_plist; load
+    echo "설치 완료. 처음엔 시스템 설정 > 개인정보 보호 및 보안 에서"
+    echo "  '입력 모니터링' 과 '손쉬운 사용' 에 gesturebtn 을 켜 주세요.";;
+  on)  launchctl enable "$DOMAIN/$LABEL"; load; echo "켜짐";;
+  off) unload; launchctl disable "$DOMAIN/$LABEL"; echo "꺼짐 (다시 켜려면: on)";;
+  swap)
+    if [ -f "$SWAPFILE" ]; then rm -f "$SWAPFILE"; echo "좌우 방향: 기본"; else touch "$SWAPFILE"; echo "좌우 방향: 반대"; fi
+    unload; write_plist; load;;
+  status)
+    launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E '^\s+(state|pid) =' || echo "등록 안 됨"
+    tail -n 5 "$LOG" 2>/dev/null || true;;
+  log) tail -n 30 "$LOG";;
+  uninstall)
+    unload; launchctl enable "$DOMAIN/$LABEL" 2>/dev/null || true
+    rm -f "$PLIST"; rm -rf "$APP"; rm -f "$LOG"
+    echo "제거 완료 (권한 목록의 gesturebtn 항목은 시스템 설정에서 '-' 로 지울 수 있음)";;
+  *) echo "usage: $0 install|on|off|status|log|swap|uninstall"; exit 2;;
+esac
