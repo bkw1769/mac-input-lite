@@ -30,7 +30,7 @@ extern void CoreDockSendNotification(CFStringRef notification, void *unknown);
 #define CID_GESTURE 0x00c3
 #define FEAT_REPROG_V4 0x1b04
 #define SWID 0x0a
-#define THRESHOLD 60       // 누르는 중 이 이동량을 넘으면 바로 실행 (센서 count)
+#define THRESHOLD 40       // 누르는 중 이 이동량을 넘으면 바로 실행 (센서 count)
 #define RELEASE_THRESHOLD 25 // 뗄 때 이만큼은 움직였으면 클릭이 아니라 그 방향 제스처로 봄
 #define RECHECK_SEC 60.0   // 버튼 돌려받기 설정이 풀렸는지 확인하는 주기
 #define MAX_DEV 6
