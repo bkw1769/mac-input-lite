@@ -21,7 +21,7 @@ case "${1:-}" in
   install)
     make -s -C "$DIR/.." gesturebtn/gesturebtn
     mkdir -p "$APP" "$HOME/Library/LaunchAgents"
-    cp "$DIR/gesturebtn" "$BIN"
+    rm -f "$BIN"; cp "$DIR/gesturebtn" "$BIN"   # 덮어쓰면 macOS 가 서명 불일치로 죽임
     unload; write_plist; load
     echo "설치 완료. 처음엔 시스템 설정 > 개인정보 보호 및 보안 에서"
     echo "  '입력 모니터링' 과 '손쉬운 사용' 에 gesturebtn 을 켜 주세요.";;

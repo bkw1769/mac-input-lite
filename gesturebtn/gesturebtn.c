@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 extern void CoreDockSendNotification(CFStringRef notification, void *unknown);
 
@@ -29,7 +30,8 @@ extern void CoreDockSendNotification(CFStringRef notification, void *unknown);
 #define CID_GESTURE 0x00c3
 #define FEAT_REPROG_V4 0x1b04
 #define SWID 0x0a
-#define THRESHOLD 100      // 제스처로 인정할 이동량 (센서 count)
+#define THRESHOLD 60       // 누르는 중 이 이동량을 넘으면 바로 실행 (센서 count)
+#define RELEASE_THRESHOLD 25 // 뗄 때 이만큼은 움직였으면 클릭이 아니라 그 방향 제스처로 봄
 #define RECHECK_SEC 60.0   // 버튼 돌려받기 설정이 풀렸는지 확인하는 주기
 #define MAX_DEV 6
 
@@ -37,7 +39,8 @@ typedef struct {
     IOHIDDeviceRef dev;
     int idx;               // REPROG_V4 feature index (-1 = 모름)
     int active;            // 제스처 버튼을 돌려받은 장치
-    int pressed, fired;
+    int pressed, fired, nxy;
+    double t_press, t_xy;
     long ax, ay;
     char name[64];
     uint8_t inbuf[64];
@@ -46,7 +49,8 @@ typedef struct {
 static Dev g_devs[MAX_DEV];
 static uint8_t g_last[20];
 static Dev *g_last_from;
-static int g_got, g_swap_lr;
+static int g_got, g_swap_lr, g_debug;
+static double now_ms(void) { return CFAbsoluteTimeGetCurrent() * 1000.0; }
 
 static void logf_(const char *fmt, ...) {
     char ts[32]; time_t t = time(NULL);
@@ -91,14 +95,25 @@ static void on_report(void *ctx, IOReturn r, void *s, IOHIDReportType t, uint32_
     if (fn == 0) { // diverted buttons: 눌린 CID 목록
         int down = 0;
         for (int i = 4; i + 1 < 12; i += 2) if (((rep[i] << 8) | rep[i + 1]) == CID_GESTURE) down = 1;
-        if (down && !d->pressed) { d->pressed = 1; d->fired = 0; d->ax = d->ay = 0; }
-        else if (!down && d->pressed) { d->pressed = 0; if (!d->fired) gesture(0); }
+        if (down && !d->pressed) { d->pressed = 1; d->fired = 0; d->ax = d->ay = 0; d->nxy = 0; d->t_press = now_ms(); if (g_debug) logf_("[debug] 누름"); }
+        else if (!down && d->pressed) {
+            d->pressed = 0;
+            if (g_debug) logf_("[debug] 뗌 +%.0fms (이동 보고 %d개, x=%ld y=%ld)", now_ms() - d->t_press, d->nxy, d->ax, d->ay);
+            if (!d->fired) {
+                long adx = labs(d->ax), ady = labs(d->ay);
+                if (adx < RELEASE_THRESHOLD && ady < RELEASE_THRESHOLD) gesture(0);
+                else if (adx >= ady) gesture(d->ax < 0 ? 1 : 2);
+                else gesture(d->ay < 0 ? 3 : 4);
+            }
+        }
     } else if (fn == 1 && d->pressed && !d->fired) { // 누르는 동안의 이동량
         int16_t dx = (int16_t)((rep[4] << 8) | rep[5]), dy = (int16_t)((rep[6] << 8) | rep[7]);
+        if (d->nxy++ == 0) { d->t_xy = now_ms(); if (g_debug) logf_("[debug] 첫 이동 보고 +%.0fms", d->t_xy - d->t_press); }
         d->ax += dx; d->ay += dy;
         long adx = labs(d->ax), ady = labs(d->ay);
         if (adx >= THRESHOLD || ady >= THRESHOLD) {
             d->fired = 1;
+            if (g_debug) logf_("[debug] 실행 +%.0fms (보고 %d개, x=%ld y=%ld)", now_ms() - d->t_press, d->nxy, d->ax, d->ay);
             if (adx >= ady) gesture(d->ax < 0 ? 1 : 2);
             else gesture(d->ay < 0 ? 3 : 4);
         }
@@ -201,6 +216,7 @@ static CFNumberRef num(int v) { return CFNumberCreate(NULL, kCFNumberIntType, &v
 
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--swap-lr")) g_swap_lr = 1;
+    { char p[1024]; snprintf(p, sizeof p, "%s/Library/Application Support/GestureBtn/debug", getenv("HOME")); g_debug = access(p, F_OK) == 0; }
     setvbuf(stderr, NULL, _IOLBF, 0);
 
     if (IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted) {

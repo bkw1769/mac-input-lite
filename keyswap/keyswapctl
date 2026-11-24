@@ -15,7 +15,7 @@ case "${1:-}" in
   install)
     make -s -C "$DIR/.." keyswap/keyswap
     mkdir -p "$APP" "$HOME/Library/LaunchAgents"
-    cp "$DIR/keyswap" "$BIN"
+    rm -f "$BIN"; cp "$DIR/keyswap" "$BIN"   # 덮어쓰면 macOS 가 서명 불일치로 죽임
     sed "s|__BIN__|$BIN|" "$DIR/$LABEL.plist" > "$PLIST"
     unload; load
     "$BIN" apply; echo "설치 완료 (로그인·키보드 연결·깨우기 때 자동 적용)";;
