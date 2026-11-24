@@ -61,7 +61,7 @@ static void logf_(const char *fmt, ...) {
 }
 
 // ---------- 동작 ----------
-static void post_ctrl_arrow(int right) {
+static void send_ctrl_arrow(int right) {
     CGKeyCode key = right ? 0x7C : 0x7B; // kVK_RightArrow / kVK_LeftArrow
     CGEventFlags fl = kCGEventFlagMaskControl | kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad;
     for (int down = 1; down >= 0; down--) {
@@ -70,6 +70,27 @@ static void post_ctrl_arrow(int right) {
         CGEventPost(kCGHIDEventTap, e);
         CFRelease(e);
     }
+}
+
+// macOS 는 데스크톱 전환 애니메이션 중에 들어온 Ctrl+화살표를 버린다.
+// 그래서 연달아 들어온 전환은 버리지 않고 SWITCH_GAP_MS 간격으로 줄 세워 보낸다.
+#define SWITCH_GAP_MS 550.0
+static double g_next_switch_ms;
+static void queued_switch(CFRunLoopTimerRef t, void *info) { (void)t; send_ctrl_arrow((int)(intptr_t)info); }
+static void post_ctrl_arrow(int right) {
+    double now = now_ms();
+    if (now >= g_next_switch_ms) {
+        send_ctrl_arrow(right);
+        g_next_switch_ms = now + SWITCH_GAP_MS;
+        return;
+    }
+    double at = g_next_switch_ms;
+    g_next_switch_ms += SWITCH_GAP_MS;
+    if (g_debug) logf_("[debug] 전환 대기 %.0fms", at - now);
+    CFRunLoopTimerContext ctx = {0, (void *)(intptr_t)right, NULL, NULL, NULL};
+    CFRunLoopTimerRef tm = CFRunLoopTimerCreate(NULL, at / 1000.0, 0, 0, 0, queued_switch, &ctx);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), tm, kCFRunLoopCommonModes);
+    CFRelease(tm);
 }
 static void mission_control(void) { CoreDockSendNotification(CFSTR("com.apple.expose.awake"), NULL); }
 static void app_expose(void)      { CoreDockSendNotification(CFSTR("com.apple.expose.front.awake"), NULL); }
