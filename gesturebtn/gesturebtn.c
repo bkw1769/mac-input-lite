@@ -74,7 +74,7 @@ static void send_ctrl_arrow(int right) {
 
 // macOS 는 데스크톱 전환 애니메이션 중에 들어온 Ctrl+화살표를 버린다.
 // 그래서 연달아 들어온 전환은 버리지 않고 SWITCH_GAP_MS 간격으로 줄 세워 보낸다.
-#define SWITCH_GAP_MS 550.0
+#define SWITCH_GAP_MS 800.0
 static double g_next_switch_ms;
 static void queued_switch(CFRunLoopTimerRef t, void *info) { (void)t; send_ctrl_arrow((int)(intptr_t)info); }
 static void post_ctrl_arrow(int right) {
