@@ -74,9 +74,12 @@ static void send_ctrl_arrow(int right) {
 
 // macOS 는 데스크톱 전환 애니메이션 중에 들어온 Ctrl+화살표를 버린다.
 // 그래서 연달아 들어온 전환은 버리지 않고 SWITCH_GAP_MS 간격으로 줄 세워 보낸다.
+// 너무 빨리 여러 번 넘기면 손을 멈춘 뒤에도 전환이 계속 이어지므로, 대기는 MAX_QUEUED 개까지만 둔다.
 #define SWITCH_GAP_MS 800.0
+#define MAX_QUEUED 2
 static double g_next_switch_ms;
-static void queued_switch(CFRunLoopTimerRef t, void *info) { (void)t; send_ctrl_arrow((int)(intptr_t)info); }
+static int g_queued;
+static void queued_switch(CFRunLoopTimerRef t, void *info) { (void)t; g_queued--; send_ctrl_arrow((int)(intptr_t)info); }
 static void post_ctrl_arrow(int right) {
     double now = now_ms();
     if (now >= g_next_switch_ms) {
@@ -84,6 +87,8 @@ static void post_ctrl_arrow(int right) {
         g_next_switch_ms = now + SWITCH_GAP_MS;
         return;
     }
+    if (g_queued >= MAX_QUEUED) { if (g_debug) logf_("[debug] 대기 %d개 꽉 참, 버림", g_queued); return; }
+    g_queued++;
     double at = g_next_switch_ms;
     g_next_switch_ms += SWITCH_GAP_MS;
     if (g_debug) logf_("[debug] 전환 대기 %.0fms", at - now);
