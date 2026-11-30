@@ -76,7 +76,7 @@ static void send_ctrl_arrow(int right) {
 // 그래서 연달아 들어온 전환은 버리지 않고 SWITCH_GAP_MS 간격으로 줄 세워 보낸다.
 // 너무 빨리 여러 번 넘기면 손을 멈춘 뒤에도 전환이 계속 이어지므로, 대기는 MAX_QUEUED 개까지만 둔다.
 #define SWITCH_GAP_MS 800.0
-#define MAX_QUEUED 2
+#define MAX_QUEUED 1
 static double g_next_switch_ms;
 static int g_queued;
 static void queued_switch(CFRunLoopTimerRef t, void *info) { (void)t; g_queued--; send_ctrl_arrow((int)(intptr_t)info); }
