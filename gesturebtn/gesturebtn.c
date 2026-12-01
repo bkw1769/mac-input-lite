@@ -31,6 +31,7 @@ extern void CoreDockSendNotification(CFStringRef notification, void *unknown);
 #define FEAT_REPROG_V4 0x1b04
 #define SWID 0x0a
 #define THRESHOLD 40       // 누르는 중 이 이동량을 넘으면 바로 실행 (센서 count)
+#define SETTLE_MS 30.0       // 누른 직후 이 시간 동안 온 이동량은 무시 (누르기 전 움직임·누를 때 밀림)
 #define RELEASE_THRESHOLD 25 // 뗄 때 이만큼은 움직였으면 클릭이 아니라 그 방향 제스처로 봄
 #define RECHECK_SEC 60.0   // 버튼 돌려받기 설정이 풀렸는지 확인하는 주기
 #define MAX_DEV 6
@@ -116,6 +117,8 @@ static void on_report(void *ctx, IOReturn r, void *s, IOHIDReportType t, uint32_
     Dev *d = ctx;
     if (len < 8 || rep[0] != 0x11) return;
     memcpy(g_last, rep, 20); g_last_from = d; g_got = 1;
+    if (g_debug && d->active && (rep[3] & 0x0f) == 0 && rep[2] != d->idx)
+        logf_("[debug] %s: 다른 알림 feat=%d fn=%d %02x %02x %02x %02x", d->name, rep[2], rep[3] >> 4, rep[4], rep[5], rep[6], rep[7]);
     if (!d->active || rep[2] != d->idx || (rep[3] & 0x0f) != 0) return; // 우리 기능의 알림만
     int fn = rep[3] >> 4;
     if (fn == 0) { // diverted buttons: 눌린 CID 목록
@@ -134,6 +137,12 @@ static void on_report(void *ctx, IOReturn r, void *s, IOHIDReportType t, uint32_
         }
     } else if (fn == 1 && d->pressed && !d->fired) { // 누르는 동안의 이동량
         int16_t dx = (int16_t)((rep[4] << 8) | rep[5]), dy = (int16_t)((rep[6] << 8) | rep[7]);
+        // 누른 직후 첫 보고에는 누르기 직전 커서를 움직이던 양과 엄지로 누를 때 밀린 양이 섞여 온다.
+        // 이걸로 방향을 정하면 엉뚱한 쪽으로 가므로 SETTLE_MS 동안 들어온 이동량은 버린다.
+        if (now_ms() - d->t_press < SETTLE_MS) {
+            if (g_debug) logf_("[debug] 누른 직후 이동 버림 x=%d y=%d", dx, dy);
+            return;
+        }
         if (d->nxy++ == 0) { d->t_xy = now_ms(); if (g_debug) logf_("[debug] 첫 이동 보고 +%.0fms", d->t_xy - d->t_press); }
         d->ax += dx; d->ay += dy;
         long adx = labs(d->ax), ady = labs(d->ay);
@@ -188,7 +197,9 @@ static void recheck(CFRunLoopTimerRef t, void *info) {
         Dev *d = &g_devs[i];
         if (!d->dev || !d->active) continue;
         uint8_t o[20], p[2] = {CID_GESTURE >> 8, CID_GESTURE & 0xff};
-        if (req(d, (uint8_t)d->idx, 2, p, 2, o) == 0 && (o[6] & 0x11) != 0x11) divert(d, "설정 풀림 감지");
+        int r = req(d, (uint8_t)d->idx, 2, p, 2, o);
+        if (g_debug) logf_("[debug] %s: 점검 r=%d flags=0x%02x", d->name, r, r == 0 ? o[6] : 0);
+        if (r == 0 && (o[6] & 0x11) != 0x11) divert(d, "설정 풀림 감지");
     }
 }
 
