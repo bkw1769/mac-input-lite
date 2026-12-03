@@ -18,6 +18,7 @@
 // 설정 파일 (%LOCALAPPDATA%\GestureBtn\): swap-lr(좌우 반대), circlezip-off(원 그리기 끔), debug(상세 기록)
 // 로그: %LOCALAPPDATA%\GestureBtn\GestureBtn.log
 #define NOMINMAX
+#define _CRT_SECURE_NO_WARNINGS
 #define _USE_MATH_DEFINES
 #include <windows.h>
 #include <shlobj.h>
@@ -38,6 +39,7 @@
 #include <vector>
 
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
 #pragma comment(lib, "shell32.lib")
