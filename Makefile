@@ -10,8 +10,8 @@ keyswap/keyswap: keyswap/keyswap.c
 	$(CC) $(CFLAGS) -framework CoreFoundation -framework IOKit -o $@ $<
 	codesign -f -s "$(SIGN)" -i com.uptive.keyswap -o runtime $@
 
-gesturebtn/gesturebtn: gesturebtn/gesturebtn.c
-	$(CC) $(CFLAGS) -framework CoreFoundation -framework IOKit -framework ApplicationServices -o $@ $<
+gesturebtn/gesturebtn: gesturebtn/gesturebtn.c gesturebtn/circlezip.m
+	$(CC) $(CFLAGS) -framework CoreFoundation -framework IOKit -framework ApplicationServices -framework AppKit -framework UniformTypeIdentifiers -fobjc-arc -o $@ gesturebtn/gesturebtn.c gesturebtn/circlezip.m
 	codesign -f -s "$(SIGN)" -i com.uptive.gesturebtn -o runtime $@
 
 clean:

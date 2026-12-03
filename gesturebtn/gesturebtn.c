@@ -4,6 +4,7 @@
 //   누르고 위로 이동       → Mission Control
 //   누르고 아래로 이동     → 앱 Exposé
 //   그냥 클릭              → Mission Control
+//   (circlezip.m) 파일을 끌면서 원을 두 바퀴 → 손에 든 파일이 .zip 으로 바뀜
 //
 // 방식: Logitech HID++ 2.0 의 REPROG_CONTROLS_V4(0x1B04) 로 제스처 버튼(CID 0x00C3)을
 // "diverted + rawXY" 로 돌려받는다 (Options+ 와 같은 방법). 버튼을 누르는 동안 커서는 멈추고
@@ -51,9 +52,11 @@ static Dev g_devs[MAX_DEV];
 static uint8_t g_last[20];
 static Dev *g_last_from;
 static int g_got, g_swap_lr, g_debug;
+int circlezip_start(void);
+void circlezip_run(void);
 static double now_ms(void) { return CFAbsoluteTimeGetCurrent() * 1000.0; }
 
-static void logf_(const char *fmt, ...) {
+void logf_(const char *fmt, ...) {
     char ts[32]; time_t t = time(NULL);
     strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", localtime(&t));
     fprintf(stderr, "%s ", ts);
@@ -285,6 +288,7 @@ int main(int argc, char **argv) {
     CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopDefaultMode);
 
     logf_("시작 (swap-lr=%d)", g_swap_lr);
-    CFRunLoopRun();
+    { char p[1024]; snprintf(p, sizeof p, "%s/Library/Application Support/GestureBtn/circlezip-off", getenv("HOME"));
+      if (access(p, F_OK) == 0 || !circlezip_start()) CFRunLoopRun(); else circlezip_run(); }
     return 0;
 }

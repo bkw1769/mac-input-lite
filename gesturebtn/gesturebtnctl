@@ -1,5 +1,5 @@
 #!/bin/bash
-# GestureBtn 관리: install | on | off | status | log | swap | uninstall
+# GestureBtn 관리: install | on | off | status | log | swap | circlezip | uninstall
 set -euo pipefail
 LABEL=com.uptive.gesturebtn
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -14,7 +14,14 @@ write_plist() {
   local args=""; [ -f "$SWAPFILE" ] && args="<string>--swap-lr</string>"
   sed -e "s|__BIN__|$BIN|" -e "s|__ARGS__|$args|" -e "s|__LOG__|$LOG|" "$DIR/$LABEL.plist" > "$PLIST"
 }
-load()   { launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null || launchctl kickstart -k "$DOMAIN/$LABEL"; }
+load() { # 방금 내린 직후엔 bootstrap 이 잠깐 실패할 수 있어 몇 번 다시 시도
+  for _ in 1 2 3 4 5; do
+    launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null && return 0
+    launchctl kickstart -k "$DOMAIN/$LABEL" 2>/dev/null && return 0
+    perl -e 'select(undef,undef,undef,0.5)'
+  done
+  echo "등록 실패: launchctl bootstrap $DOMAIN $PLIST"; return 1
+}
 unload() { launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true; }
 
 case "${1:-}" in
@@ -30,6 +37,10 @@ case "${1:-}" in
   swap)
     if [ -f "$SWAPFILE" ]; then rm -f "$SWAPFILE"; echo "좌우 방향: 기본"; else touch "$SWAPFILE"; echo "좌우 방향: 반대"; fi
     unload; write_plist; load;;
+  circlezip)
+    f="$APP/circlezip-off"
+    if [ -f "$f" ]; then rm -f "$f"; echo "원 그리기 압축: 켜짐"; else touch "$f"; echo "원 그리기 압축: 꺼짐"; fi
+    launchctl kickstart -k "$DOMAIN/$LABEL";;
   status)
     launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E '^\s+(state|pid) =' || echo "등록 안 됨"
     tail -n 5 "$LOG" 2>/dev/null || true;;
@@ -38,5 +49,5 @@ case "${1:-}" in
     unload; launchctl enable "$DOMAIN/$LABEL" 2>/dev/null || true
     rm -f "$PLIST"; rm -rf "$APP"; rm -f "$LOG"
     echo "제거 완료 (권한 목록의 gesturebtn 항목은 시스템 설정에서 '-' 로 지울 수 있음)";;
-  *) echo "usage: $0 install|on|off|status|log|swap|uninstall"; exit 2;;
+  *) echo "usage: $0 install|on|off|status|log|swap|circlezip|uninstall"; exit 2;;
 esac

@@ -1,12 +1,12 @@
 # mac-input-lite
 
 Karabiner-Elements 와 Logi Options+ 대신 쓰는 아주 작은 macOS 키보드·마우스 도구 2개입니다.
-C 파일 하나씩으로 되어 있고, 의존성은 Xcode Command Line Tools 뿐입니다.
+소스 파일 몇 개로 되어 있고, 의존성은 Xcode Command Line Tools 뿐입니다.
 
 | 도구 | 하는 일 | 메모리 | 대체 대상 (메모리) |
 |---|---|---|---|
 | **keyswap** | 키 재배치 | 평소 0MB (3초 실행 후 종료) | Karabiner-Elements (약 117MB) |
-| **gesturebtn** | Logitech 마우스 엄지 제스처 버튼 | 약 2.6MB 상주 | Logi Options+ (약 90~120MB) |
+| **gesturebtn** | Logitech 마우스 엄지 제스처 버튼 + 원 그리기 압축 | 약 9~16MB 상주 (원 그리기 압축을 끄면 약 3MB) | Logi Options+ (약 90~120MB) |
 
 ## keyswap — 키 재배치
 
@@ -39,7 +39,24 @@ C 파일 하나씩으로 되어 있고, 의존성은 Xcode Command Line Tools �
 - 좌우 데스크톱 방향이 반대로 느껴지면 `gesturebtn/gesturebtnctl swap` 을 실행하세요.
 - **Logi Options+ 와 함께 쓰면 안 됩니다.** 둘이 같은 버튼을 서로 가져가려고 합니다.
 
+### 원 그리기 압축 (gesturebtn 에 포함)
+
+파일을 **끌면서 원을 두 바퀴** 그리면, 손에 든 파일이 그 자리에서 **zip 으로 바뀝니다.**
+그대로 원하는 곳에 놓으면 거기에 zip 이 생깁니다. 원본은 원래 자리에 그대로 남습니다.
+
+1. 파일(여러 개도 됨)을 누른 채 원을 두 바퀴 그립니다(2초 안, 너무 작은 원은 무시). "틱" 소리가 납니다.
+2. 커서에 zip 아이콘이 붙어 따라옵니다. 버튼은 계속 누르고 있으면 됩니다.
+3. 폴더나 바탕화면에 놓으면 zip 이 만들어지고 "딩" 소리가 납니다. Esc 를 누르거나 놓을 수 없는 곳에 놓으면 아무것도 만들지 않습니다.
+
+- 파일 하나는 `이름.zip`, 여러 개는 `Archive.zip` 으로 Finder 의 "압축" 과 같은 형식입니다(같은 폴더에 있는 것만 함께 묶음).
+- 파일을 끌 때만 동작합니다. 영역 선택·창 이동·글자 끌기에서 원을 그려도 무시합니다.
+- Logitech 마우스가 없어도(트랙패드·다른 마우스) 동작합니다. 권한은 gesturebtn 과 같은 2개면 됩니다.
+- 끄고 켜기: `./gesturebtn/gesturebtnctl circlezip`
+- 동작 방식: 끌기 이벤트를 엿들어 회전량을 더하고, Finder 끌기를 Esc 로 취소한 뒤 커서 밑 투명한 창이 버튼을 넘겨받아 zip "약속 파일"(file promise) 로 새 끌기를 시작합니다. 압축은 놓는 순간 `ditto`/`zip` 으로 만듭니다.
+
 ## 설치
+
+먼저 Xcode Command Line Tools 가 없으면 설치합니다: `xcode-select --install`
 
 ```bash
 git clone https://github.com/bkw1769/mac-input-lite.git
@@ -58,7 +75,7 @@ cd mac-input-lite
 
 ```bash
 ./keyswap/keyswapctl status | on | off | uninstall
-./gesturebtn/gesturebtnctl status | log | on | off | swap | uninstall
+./gesturebtn/gesturebtnctl status | log | on | off | swap | circlezip | uninstall
 ./uninstall.sh              # 둘 다 제거
 ```
 
