@@ -1,0 +1,27 @@
+name: windows
+on:
+  push:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: cmd
+        run: windows\build.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gesturebtn-windows
+          path: windows/gesturebtn.exe
+      - name: Publish to release "windows-latest"
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view windows-latest >/dev/null 2>&1 || gh release create windows-latest --prerelease --title "Windows build (latest)" --notes "Rebuilt automatically on every push to main that touches windows/."
+          gh release upload windows-latest windows/gesturebtn.exe --clobber

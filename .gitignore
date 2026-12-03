@@ -2,3 +2,5 @@ keyswap/keyswap
 gesturebtn/gesturebtn
 tools/hidpp-probe
 .DS_Store
+windows/*.exe
+windows/*.obj
