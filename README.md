@@ -1,5 +1,7 @@
 # mac-input-lite
 
+[English](README.en.md)
+
 Karabiner-Elements 와 Logi Options+ 대신 쓰는 아주 작은 macOS 키보드·마우스 도구 2개입니다.
 **Windows 판**은 [`windows/`](windows/README.md) 에 있습니다.
 소스 파일 몇 개로 되어 있고, 의존성은 Xcode Command Line Tools 뿐입니다.
