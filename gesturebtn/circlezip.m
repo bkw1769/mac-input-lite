@@ -74,6 +74,13 @@ static NSString *g_zip;   // 미리 만든 임시 zip
     [self beginDraggingSessionWithItems:@[item] event:e source:self];
     logf_("zip 으로 바꿔 들기: %s", g_zip.lastPathComponent.UTF8String);
 }
+// 끌기가 시작되면 넘겨받기용 창은 비켜 준다. 그대로 두면 시작한 자리 근처(창 크기 안)의 폴더에
+// 놓을 때 이 창이 놓기 대상을 가려서 취소된다.
+- (void)draggingSession:(NSDraggingSession *)s willBeginAtPoint:(NSPoint)p {
+    (void)s; (void)p;
+    g_win.ignoresMouseEvents = YES;
+    [g_win setFrame:NSMakeRect(-10000, -10000, 1, 1) display:NO];
+}
 - (NSDragOperation)draggingSession:(NSDraggingSession *)s sourceOperationMaskForDraggingContext:(NSDraggingContext)c {
     (void)s; (void)c; return NSDragOperationCopy | NSDragOperationMove | NSDragOperationGeneric;
 }
@@ -105,6 +112,7 @@ static void after_ms(int ms, dispatch_block_t b) { dispatch_after(dispatch_time(
 static void place_window_at_cursor(void) {
     CGPoint cg = cursor_cg();
     CGFloat h = NSScreen.screens.firstObject.frame.size.height; // CG(왼쪽 위 원점) → AppKit(왼쪽 아래 원점)
+    g_win.ignoresMouseEvents = NO;
     [g_win setFrame:NSMakeRect(cg.x - 60, h - cg.y - 60, 120, 120) display:YES];
     [g_win orderFrontRegardless];
 }
