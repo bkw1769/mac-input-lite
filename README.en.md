@@ -16,9 +16,9 @@ A few C / Objective-C files. No dependencies beyond Xcode Command Line Tools. Wi
 
 1. Start dragging a file (or several) in Finder.
 2. While holding the button, draw two circles (within 2 s). You hear a *tink*.
-3. The cursor now carries a **zip** instead. Drop it on any folder → the zip is written there (same format as Finder's *Compress*). The original stays where it was. Press Esc to cancel.
+3. The cursor now carries a **zip** instead. Drop it on any folder → the zip is written there (same format as Finder's *Compress*). The original stays where it was. Press Esc to cancel. Big files take a moment before the zip appears under the cursor — keep holding.
 
-How it works: a listen-only event tap measures accumulated rotation of the drag. The drag pasteboard tells it whether a *file* is being dragged (rubber-band selections, window moves and text drags are ignored). It cancels Finder's drag, a tiny transparent window takes over the still-held button, and starts a new drag carrying an `NSFilePromiseProvider` — the zip is created with `ditto` only when you drop.
+How it works: a listen-only event tap measures accumulated rotation of the drag. The drag pasteboard tells it whether a *file* is being dragged (rubber-band selections, window moves and text drags are ignored). It cancels Finder's drag, builds the zip in a cache folder with `ditto` (same as Finder's *Compress*), then a tiny transparent window takes over the still-held button and starts a new drag carrying that real file — so any folder accepts it instantly. (A file-promise version was tried first; Finder ignored drops made before it had finished hovering.)
 
 ## gesturebtn
 

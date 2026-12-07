@@ -6,10 +6,11 @@
 //  2. 끄는 대상이 파일인지는 "끌기 클립보드"(drag pasteboard)로 확인한다. 이번 끌기 중에 새로 채워졌고
 //     파일 주소가 있을 때만 동작하므로 영역 선택·창 이동·글자 끌기는 무시된다.
 //  3. Esc 로 Finder 의 끌기를 취소하고, 커서 밑에 투명한 작은 창을 띄운 뒤 그 위에서 버튼을 뗐다 누른
-//     것처럼 보낸다(실제 버튼은 눌린 채 → 이후 움직임이 이 창으로 온다). 그 창이 zip "약속 파일"
-//     (file promise)을 들고 새 끌기를 시작한다 → 커서에 zip 아이콘이 붙어 따라온다.
-//  4. 놓으면 놓은 곳에 zip 을 만든다(ditto/zip, Finder 의 "압축" 과 같은 형식). 원본은 그대로.
-//     Esc 나 놓을 수 없는 곳에 놓으면 아무것도 만들지 않는다.
+//     것처럼 보낸다(실제 버튼은 눌린 채 → 이후 움직임이 이 창으로 온다).
+//  4. 그 사이 임시 폴더에 zip 을 미리 만들어 두고(ditto/zip, Finder 의 "압축" 과 같은 형식), 그 창이 이 zip
+//     파일을 들고 새 끌기를 시작한다 → 커서에 zip 이 붙어 따라온다. 진짜 파일을 끄는 것이라 Finder 가
+//     바로 받아 준다(약속 파일 방식은 Finder 가 받을 준비를 하기 전에 놓으면 취소됐다).
+//  5. 놓은 곳으로 zip 이 옮겨진다. 원본은 그대로. Esc 나 놓을 수 없는 곳이면 아무것도 남지 않는다.
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <math.h>
@@ -29,7 +30,6 @@ static int g_n, g_down, g_done, g_have_dir;
 static double g_lx, g_ly, g_dir;
 static PasteboardRef g_drag;
 static CFMachPortRef g_tap;
-static NSArray<NSString *> *g_files;   // 지금 zip 으로 들고 있는 원본들
 static NSWindow *g_win;
 static int g_started; // 이번 zip 끌기를 시작했는지
 
@@ -57,43 +57,33 @@ static BOOL make_zip(NSArray<NSString *> *files, NSString *out) {
 }
 
 // ---------- 끌기 넘겨받는 창 ----------
-@interface ZipDragView : NSView <NSDraggingSource, NSFilePromiseProviderDelegate>
+static NSString *g_zip;   // 미리 만든 임시 zip
+
+@interface ZipDragView : NSView <NSDraggingSource>
 @end
 @implementation ZipDragView
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
 - (void)mouseDown:(NSEvent *)e {
-    if (!g_files.count || g_started) return;
+    if (!g_zip || g_started) return;
     g_started = 1;
-    NSFilePromiseProvider *p = [[NSFilePromiseProvider alloc] initWithFileType:@"public.zip-archive" delegate:self];
-    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:p];
-    NSImage *icon = [NSWorkspace.sharedWorkspace iconForContentType:[UTType typeWithIdentifier:@"public.zip-archive"]];
+    NSURL *url = [NSURL fileURLWithPath:g_zip];
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:url];
+    NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:g_zip];
     NSPoint at = [self convertPoint:e.locationInWindow fromView:nil];
     [item setDraggingFrame:NSMakeRect(at.x - 32, at.y - 32, 64, 64) contents:icon];
     [self beginDraggingSessionWithItems:@[item] event:e source:self];
-    logf_("zip 으로 바꿔 들기: %s%s", g_files[0].lastPathComponent.UTF8String, g_files.count > 1 ? " 등 여러 개" : "");
+    logf_("zip 으로 바꿔 들기: %s", g_zip.lastPathComponent.UTF8String);
 }
 - (NSDragOperation)draggingSession:(NSDraggingSession *)s sourceOperationMaskForDraggingContext:(NSDraggingContext)c {
-    (void)s; (void)c; return NSDragOperationCopy;
+    (void)s; (void)c; return NSDragOperationCopy | NSDragOperationMove | NSDragOperationGeneric;
 }
 - (void)draggingSession:(NSDraggingSession *)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)op {
     (void)s; (void)p;
-    if (op == NSDragOperationNone) logf_("zip 끌기 취소");
+    logf_(op == NSDragOperationNone ? "zip 끌기 취소" : "zip 놓음");
+    if (op == NSDragOperationNone) [[NSFileManager defaultManager] removeItemAtPath:g_zip.stringByDeletingLastPathComponent error:nil];
+    else [[NSSound soundNamed:@"Glass"] play];
+    g_zip = nil;
     [g_win orderOut:nil];
-}
-- (NSString *)filePromiseProvider:(NSFilePromiseProvider *)p fileNameForType:(NSString *)type {
-    (void)p; (void)type; return zip_name(g_files);
-}
-- (void)filePromiseProvider:(NSFilePromiseProvider *)p writePromiseToURL:(NSURL *)url completionHandler:(void (^)(NSError *))done {
-    (void)p;
-    NSArray *files = g_files;
-    [[NSFileManager defaultManager] removeItemAtURL:url error:nil]; // 받는 쪽이 이름을 정해 준 자리
-    BOOL ok = make_zip(files, url.path);
-    logf_("zip %s: %s", ok ? "만듦" : "실패", url.path.UTF8String);
-    [[NSSound soundNamed:ok ? @"Glass" : @"Basso"] play];
-    done(ok ? nil : [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil]);
-}
-- (NSOperationQueue *)operationQueueForFilePromiseProvider:(NSFilePromiseProvider *)p {
-    (void)p; static NSOperationQueue *q; if (!q) q = [NSOperationQueue new]; return q;
 }
 @end
 
@@ -112,25 +102,65 @@ static void after_ms(int ms, dispatch_block_t b) { dispatch_after(dispatch_time(
 
 // 마우스 버튼의 "주인"은 처음 누른 앱(Finder)이다. 끌기 이벤트가 이 프로그램으로 오게 하려면
 // 이 창 위에서 버튼을 새로 누른 것처럼 해야 한다(실제 버튼은 눌린 채 → 이후 움직임이 이 창으로 온다).
+static void place_window_at_cursor(void) {
+    CGPoint cg = cursor_cg();
+    CGFloat h = NSScreen.screens.firstObject.frame.size.height; // CG(왼쪽 위 원점) → AppKit(왼쪽 아래 원점)
+    [g_win setFrame:NSMakeRect(cg.x - 60, h - cg.y - 60, 120, 120) display:YES];
+    [g_win orderFrontRegardless];
+}
+static int button_held(void) { return CGEventSourceButtonState(kCGEventSourceStateHIDSystemState, kCGMouseButtonLeft); }
+
+// 창을 커서 밑에 두고, 그 위에서 버튼을 새로 누른 것처럼 보낸다. 커서가 계속 움직이고 있거나
+// 창이 다른 화면으로 옮겨 가는 중이면 첫 클릭이 창 밖으로 빗나갈 수 있어서, 버튼을 누르고 있는 동안 몇 번 다시 시도한다.
+static void try_take_over(int attempt) {
+    if (g_started) return;
+    if (!button_held() || attempt > 5) {
+        logf_(attempt > 5 ? "zip 창이 클릭을 못 받음 → 취소" : "버튼을 놓아서 zip 끌기 취소");
+        if (g_zip) [[NSFileManager defaultManager] removeItemAtPath:g_zip.stringByDeletingLastPathComponent error:nil];
+        g_zip = nil; [g_win orderOut:nil]; return;
+    }
+    place_window_at_cursor();
+    after_ms(40, ^{
+        if (g_started) return;
+        place_window_at_cursor(); // 그 사이 움직였으면 다시 맞춤
+        CGPoint pt = cursor_cg();
+        logf_("zip 끌기 넘겨받기 %d번째: 커서 %.0f,%.0f", attempt, pt.x, pt.y);
+        post_mouse(kCGEventLeftMouseUp, pt);
+        post_mouse(kCGEventLeftMouseDown, pt);
+        after_ms(150, ^{ try_take_over(attempt + 1); });
+    });
+}
+
+// 마우스 버튼의 "주인"은 처음 누른 앱(Finder)이다. 끌기 이벤트가 이 프로그램으로 오게 하려면
+// 이 창 위에서 버튼을 새로 누른 것처럼 해야 한다(실제 버튼은 눌린 채 → 이후 움직임이 이 창으로 온다).
+// 임시 zip 자리: 지난 것 중 10분 넘은 것은 정리 (복사로 놓였으면 남아 있음)
+static NSString *temp_zip_path(NSArray<NSString *> *files) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *base = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/com.uptive.gesturebtn/circlezip"];
+    for (NSString *d in [fm contentsOfDirectoryAtPath:base error:nil]) {
+        NSString *p = [base stringByAppendingPathComponent:d];
+        NSDate *m = [fm attributesOfItemAtPath:p error:nil].fileModificationDate;
+        if (m && -m.timeIntervalSinceNow > 600) [fm removeItemAtPath:p error:nil];
+    }
+    NSString *dir = [base stringByAppendingPathComponent:[NSString stringWithFormat:@"%.0f", CFAbsoluteTimeGetCurrent() * 1000]];
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return [dir stringByAppendingPathComponent:zip_name(files)];
+}
+
 static void hand_over(NSArray<NSString *> *files) {
-    g_files = files; g_started = 0;
+    g_started = 0; g_zip = nil;
     [[NSSound soundNamed:@"Tink"] play];
     post_key(53); // Esc: Finder 끌기 취소 (파일이 옮겨지지 않게)
-    after_ms(150, ^{ // Finder 가 취소를 끝낼 시간
-        CGPoint cg = cursor_cg();
-        CGFloat h = NSScreen.screens.firstObject.frame.size.height; // CG(왼쪽 위 원점) → AppKit(왼쪽 아래 원점)
-        [g_win setFrame:NSMakeRect(cg.x - 40, h - cg.y - 40, 80, 80) display:YES];
-        [g_win orderFrontRegardless];
-        after_ms(50, ^{
-            CGPoint pt = cursor_cg();
-            logf_("zip 끌기 넘겨받기: 창 %d, 커서 %.0f,%.0f", (int)g_win.windowNumber, pt.x, pt.y);
-            post_mouse(kCGEventLeftMouseUp, pt);
-            post_mouse(kCGEventLeftMouseDown, pt);
-            after_ms(300, ^{
-                if (g_started) return;
-                logf_("zip 창이 클릭을 못 받음 → 창 숨김");
-                [g_win orderOut:nil];
-            });
+    NSString *out = temp_zip_path(files);
+    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        BOOL ok = make_zip(files, out);
+        int wait = (int)(150 - (CFAbsoluteTimeGetCurrent() - t0) * 1000); // Finder 가 취소를 끝낼 시간은 둔다
+        after_ms(wait > 0 ? wait : 0, ^{
+            if (!ok) { logf_("zip 만들기 실패"); [[NSSound soundNamed:@"Basso"] play]; return; }
+            logf_("zip 만듦 (%.0fms): %s", (CFAbsoluteTimeGetCurrent() - t0) * 1000, out.lastPathComponent.UTF8String);
+            g_zip = out;
+            try_take_over(1);
         });
     });
 }
@@ -200,7 +230,7 @@ int circlezip_start(void) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; // Dock 아이콘 없음
     g_win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 80, 80) styleMask:NSWindowStyleMaskBorderless
-                                          backing:NSBackingStoreBuffered defer:YES];
+                                          backing:NSBackingStoreBuffered defer:NO];
     g_win.opaque = NO;
     g_win.backgroundColor = [NSColor colorWithWhite:0 alpha:0.01]; // 완전 투명이면 클릭이 통과함
     g_win.level = NSPopUpMenuWindowLevel;
